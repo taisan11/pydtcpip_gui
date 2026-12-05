@@ -1,0 +1,148 @@
+name: Build with PyInstaller and Create Release
+
+# 手動実行専用。version を入力して実行すると Windows 用の zip を作り、
+# draft リリースに添付する（ffplay あり / なし の 2 種類）。
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number (e.g., 0.1.0) -- 先頭に v は付けない'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Validate version
+        shell: bash
+        run: |
+          version="${{ inputs.version }}"
+          if [[ ! "$version" =~ ^[0-9][0-9A-Za-z._+-]*$ ]]; then
+            echo "::error::version must look like 0.1.0 (no leading 'v')"
+            exit 1
+          fi
+
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          version: latest
+          enable-cache: true
+
+      - name: Install dependencies with uv
+        run: |
+          uv sync --frozen
+          uv --version
+          uv run python -V
+
+      - name: Build with PyInstaller (onedir / no console)
+        run: |
+          uv run pyinstaller --noconsole --clean --onedir --name pydtcpip_gui main.py
+          if (-not (Test-Path "dist/pydtcpip_gui/pydtcpip_gui.exe")) {
+            throw "dist/pydtcpip_gui/pydtcpip_gui.exe was not generated"
+          }
+
+      - name: Download ffplay (gyan.dev essentials build)
+        shell: pwsh
+        run: |
+          $url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+          $zipPath = Join-Path $env:RUNNER_TEMP "ffmpeg-essentials.zip"
+          $dirPath = Join-Path $env:RUNNER_TEMP "ffmpeg-essentials"
+
+          Invoke-WebRequest -Uri $url -OutFile $zipPath
+          Expand-Archive -Path $zipPath -DestinationPath $dirPath
+
+          $ffplay = Get-ChildItem -Path $dirPath -Recurse -Filter ffplay.exe |
+            Select-Object -First 1
+          if (-not $ffplay) {
+            throw "ffplay.exe was not found in the archive"
+          }
+          Write-Host "Using $($ffplay.FullName)"
+          Copy-Item $ffplay.FullName -Destination "dist/pydtcpip_gui/ffplay.exe"
+
+          Remove-Item $zipPath -Force
+          Remove-Item $dirPath -Recurse -Force
+
+      - name: Package artifacts
+        shell: pwsh
+        run: |
+          $version = "${{ inputs.version }}"
+
+          # 無印 (without ffplay) / どちらも zip の中は pydtcpip_gui/ で揃える
+          New-Item -ItemType Directory -Path "dist/package-noffplay" -Force | Out-Null
+          Copy-Item -Path "dist/pydtcpip_gui" -Destination "dist/package-noffplay/pydtcpip_gui" -Recurse
+          Remove-Item "dist/package-noffplay/pydtcpip_gui/ffplay.exe" -Force
+          Compress-Archive -Path "dist/package-noffplay/pydtcpip_gui" `
+            -DestinationPath "pydtcpip-gui-$version-win64.zip" -Force
+
+          # with ffplay
+          Compress-Archive -Path "dist/pydtcpip_gui" `
+            -DestinationPath "pydtcpip-gui-$version-win64-with-ffplay.zip" -Force
+
+          Get-ChildItem *.zip | Format-Table Name, Length
+
+      - name: Upload artifact (without ffplay)
+        uses: actions/upload-artifact@v7
+        with:
+          name: pydtcpip-gui-win64
+          path: pydtcpip-gui-${{ inputs.version }}-win64.zip
+          if-no-files-found: error
+
+      - name: Upload artifact (with ffplay)
+        uses: actions/upload-artifact@v7
+        with:
+          name: pydtcpip-gui-win64-with-ffplay
+          path: pydtcpip-gui-${{ inputs.version }}-win64-with-ffplay.zip
+          if-no-files-found: error
+
+  create-release:
+    runs-on: ubuntu-latest
+    needs: [build-windows]
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: List release files
+        run: ls -l artifacts
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ inputs.version }}
+          name: v${{ inputs.version }}
+          draft: true
+          prerelease: false
+          fail_on_unmatched_files: true
+          body: |
+            ## ダウンロード
+
+            | ファイル | 内容 |
+            | --- | --- |
+            | `pydtcpip-gui-${{ inputs.version }}-win64.zip` | ffplay なし版（ffplay を別途インストールして PATH に通す必要あり） |
+            | `pydtcpip-gui-${{ inputs.version }}-win64-with-ffplay.zip` | ffplay.exe 同梱版（そのまま再生可能） |
+
+            どちらも解凍して `pydtcpip_gui.exe` を実行してください（onedir 形式なのでフォルダごと使ってください）。
+
+            ## メモ
+
+            - 設定は exe と同じフォルダの `pydtcpip_gui.toml` に保存されます。
+            - 同梱版の ffplay は [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) の essentials ビルドです。
+            - Python 3.15 / PyInstaller でビルドしています。
+          files: |
+            artifacts/pydtcpip-gui-${{ inputs.version }}-win64.zip
+            artifacts/pydtcpip-gui-${{ inputs.version }}-win64-with-ffplay.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

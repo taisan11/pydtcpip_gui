@@ -8,6 +8,7 @@ import queue
 import re
 import shlex
 import subprocess
+import sys
 import threading
 import time
 import tomllib
@@ -49,7 +50,12 @@ from pydtcpip.events import (
 
 DEFAULT_LOCATION = 'http://192.168.10.138:20003/description.xml'
 DEFAULT_OUTPUT = Path.cwd() / 'recording.m2ts'
-CONFIG_PATH = Path(__file__).resolve().with_name('pydtcpip_gui.toml')
+# PyInstaller 等で凍結された場合は exe と同じ場所の設定ファイルを使う。
+CONFIG_PATH = (
+    Path(sys.executable).resolve().with_name('pydtcpip_gui.toml')
+    if getattr(sys, 'frozen', False)
+    else Path(__file__).resolve().with_name('pydtcpip_gui.toml')
+)
 DEFAULT_PLAYER = 'ffplay -loglevel warning -autoexit -i pipe:0'
 DEFAULT_PLAYER_FULLSCREEN = 'ffplay -loglevel warning -autoexit -fs -i pipe:0'
 DEFAULT_RECEIVE_DIR = Path.cwd() / 'received'
