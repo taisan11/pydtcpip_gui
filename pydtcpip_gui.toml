@@ -1,0 +1,21 @@
+# pydtcpip GUI の設定ファイル
+[device]
+location = "http://192.168.10.138:20003/description.xml"
+
+[transfer]
+output = "C:\\Users\\kappy\\Documents\\pydtcpip_gui\\recording.m2ts"
+
+[credentials]
+file = ""
+data_dir = ""
+
+[stream]
+player = "ffplay -loglevel warning -autoexit -i pipe:0"
+player_fullscreen = "ffplay -loglevel warning -autoexit -fs -i pipe:0"
+
+[receive]
+directory = "C:\\Users\\kappy\\Documents\\pydtcpip_gui\\received"
+interface = "0.0.0.0"
+port = 57000
+name = "pydtcpip"
+sources = ""
